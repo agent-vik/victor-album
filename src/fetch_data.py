@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Fetch image data from blog posts for victor-album."""
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
+import struct
 import time
 import urllib.request
 
@@ -11,6 +13,7 @@ from bs4 import BeautifulSoup
 BLOG_BASE = "https://victor42.eth.limo"
 SRC_DIR = os.path.dirname(os.path.abspath(__file__))
 OUTPUT_DIR = os.path.join(SRC_DIR, "data")
+USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
 
 ARTICLES = [
     "trip-to-nanjing",
@@ -34,21 +37,14 @@ ALT_FILTER_KEYWORDS = [
     "表情包", "搞笑", "恶搞", "简笔", "搞怪",
     "截图", "卡片截图",
     "开支明细", "开支构成", "消费明细",
-    # 实测漏网变体（2026-10-23 审计）："开支分类构成"绕过"开支构成"、"账单明细"绕过"消费明细"
     "开支分类构成", "账单明细",
-    # 实测漏网变体（2026-10-28 审计）：云和"按…分类的构成条形图"不含任何开支类词。
-    # 图表类型词不依赖措辞组合；副作用排查：2462 条 alt 语料中命中 4 处
-    # （1 漏网 + 2 已过滤开支图 + 0 正常照片），零误伤
     "条形图",
-    # 实测漏网变体（2026-11-16 南京游记）："深色表格逐行列出每笔开销…"绕过"开支/账单"系关键词，现有图库 0 误伤
     "每笔开销",
 ]
 
 
 def read_url(url, timeout=30, retries=3):
-    req = urllib.request.Request(url, headers={
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
-    })
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     for attempt in range(1, retries + 1):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -58,6 +54,97 @@ def read_url(url, timeout=30, retries=3):
             if attempt < retries:
                 time.sleep(2 * attempt)
     return None
+
+
+def parse_image_size(data):
+    """Parse (width, height) from WebP, PNG, GIF, or JPEG header bytes."""
+    if len(data) >= 30 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        chunk = data[12:16]
+        if chunk == b"VP8X" and len(data) >= 30:
+            w = 1 + int.from_bytes(data[24:27], "little")
+            h = 1 + int.from_bytes(data[27:30], "little")
+            return w, h
+        if chunk == b"VP8 " and len(data) >= 30 and data[23:26] == b"\x9d\x01\x2a":
+            w = struct.unpack_from("<H", data, 26)[0] & 0x3FFF
+            h = struct.unpack_from("<H", data, 28)[0] & 0x3FFF
+            return w, h
+        if chunk == b"VP8L" and len(data) >= 25 and data[20] == 0x2F:
+            b0, b1, b2, b3 = data[21:25]
+            w = 1 + (((b1 & 0x3F) << 8) | b0)
+            h = 1 + (((b3 & 0x0F) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6))
+            return w, h
+    if len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n":
+        return struct.unpack_from(">II", data, 16)
+    if len(data) >= 10 and data[:6] in (b"GIF87a", b"GIF89a"):
+        return struct.unpack_from("<HH", data, 6)
+    if len(data) >= 4 and data[:2] == b"\xff\xd8":
+        i = 2
+        while i + 9 < len(data):
+            if data[i] != 0xFF:
+                i += 1
+                continue
+            marker = data[i + 1]
+            if marker in (0xC0, 0xC1, 0xC2, 0xC3):
+                h, w = struct.unpack_from(">HH", data, i + 5)
+                return w, h
+            if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+                i += 2
+                continue
+            if i + 4 > len(data):
+                break
+            seg_len = struct.unpack_from(">H", data, i + 2)[0]
+            i += 2 + seg_len
+    return None
+
+
+def probe_image_size(url, timeout=15):
+    """Fetch image header via HTTP Range and return (width, height) or None."""
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": USER_AGENT, "Range": "bytes=0-65535"}
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = resp.read(65536)
+            size = parse_image_size(data)
+            if size:
+                return size
+        except Exception:
+            if attempt == 1:
+                return None
+    return None
+
+
+def populate_image_dimensions(results, dim_cache):
+    """Fill width/height for images using cached values and concurrent Range probes."""
+    missing_urls = set()
+    for r in results:
+        for img in r.get("images", []):
+            src = img.get("src", "")
+            if src in dim_cache:
+                img["width"], img["height"] = dim_cache[src]
+            elif src:
+                missing_urls.add(src)
+
+    if not missing_urls:
+        return
+
+    print(f"\nProbing dimensions for {len(missing_urls)} new images...")
+    probed = {}
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        futs = {pool.submit(probe_image_size, u): u for u in missing_urls}
+        for fut in as_completed(futs):
+            url = futs[fut]
+            size = fut.result()
+            if size:
+                probed[url] = size
+
+    for r in results:
+        for img in r.get("images", []):
+            size = probed.get(img.get("src"))
+            if size:
+                img["width"], img["height"] = size
+    print(f"  Probed {len(probed)}/{len(missing_urls)} image dimensions")
 
 
 def extract_section_images(html):
@@ -134,12 +221,16 @@ def main():
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     output_path = os.path.join(OUTPUT_DIR, "articles.json")
     cached = {}
+    dim_cache = {}
     if os.path.exists(output_path):
         try:
             with open(output_path, "r", encoding="utf-8") as f:
                 for item in json.load(f):
                     if item.get("slug") and item.get("image_count", 0) > 0:
                         cached[item["slug"]] = item
+                    for img in item.get("images", []):
+                        if img.get("src") and img.get("width") and img.get("height"):
+                            dim_cache[img["src"]] = (img["width"], img["height"])
         except Exception:
             pass
 
@@ -187,6 +278,7 @@ def main():
         results.append(result)
         time.sleep(0.3)
 
+    populate_image_dimensions(results, dim_cache)
     results.sort(key=lambda x: x.get("date") or "", reverse=True)
 
     print(f"\n=== Summary ===")
@@ -196,7 +288,6 @@ def main():
         total += r['image_count']
     print(f"  Total: {total} images (filtered {total_filtered})")
 
-    output_path = os.path.join(OUTPUT_DIR, "articles.json")
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
     print(f"\nSaved to {output_path}")

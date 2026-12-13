@@ -139,6 +139,11 @@ img {
   transition: box-shadow var(--transition);
 }
 
+.album-card:not(.album-card--hero) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 600px;
+}
+
 .album-card:hover {
   box-shadow: var(--shadow-hover);
 }

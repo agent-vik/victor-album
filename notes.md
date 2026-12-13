@@ -92,26 +92,23 @@ urllib 请求博客 IPFS 站点，BeautifulSoup 解析 Hugo Stack 主题的 HTML
 - **日期**：从 `<time datetime=...>` 提取，fallback 到 `article:published_time` meta
 - **正文图片**：取 `<section class="article-content">` 内的 `<img>`（找不到时回退 `<article>` 内第一个 `<section>`），仅保留 `src` 以 `https://cdn.victor42.work/posts/` 开头的图片
 - **过滤**：alt 关键词过滤（表情包/搞笑/恶搞/简笔/搞怪/截图/卡片截图/开支明细/开支构成/消费明细/开支分类构成/账单明细/条形图/每笔开销）。机制依赖博客端 img alt 与关键词的连续子串匹配，alt 措辞变体会绕过——2026-10-23 全量审计曾漏网 3 张开支图（"开支分类构成"绕过"开支构成"、"账单明细"绕过"消费明细"）后补词修复；2026-10-28 二次全量审计（14 篇博客开支章节逐图核对 + 2462 条 alt 副作用排查）补"条形图"（云和"按…分类的构成条形图"不含任何开支类词；图表类型词不依赖措辞组合，实测零误伤）；2026-11-16 南京游记新增时补"每笔开销"（"深色表格逐行列出每笔开销…"绕过"开支/账单"系词，现有图库零误伤）。已被否决的方案：单字级关键词（开支/花费/账单/明细/消费/构成/表格/截图，会误杀西安陶俑"多民族构成"等正常照片）；按章节标题过滤开支章节（过于特化）；"图表"关键词（实测会误杀 2 张博物馆展板实拍——自然博物馆恐龙演化图表、王莽改制关系图表，且当前无漏网需要它）。新增游记发布后建议抽检开支章节的图
-- **输出**：按日期倒序排列，cover 为字符串 URL，images 为 `[{src, alt}]` 数组
+- **输出**：按日期倒序排列，cover 为字符串 URL，images 为 `[{src, alt, width, height}]` 数组（图片尺寸通过 HTTP Range 读取文件头并发探测，已有 URL 直接复用缓存）
 
 ### 5.2 视觉体系
 
-对齐博客 Stack Theme 的设计系统。主色调 `#2A9D8F`，字体 Lato，亮暗双主题通过 CSS 变量 + `[data-scheme="dark"]` 选择器切换。样式与脚本源码是独立文件 `src/style.css` 与 `src/main.js`，`build.py` 原样复制到产物目录。
+对齐博客 Stack Theme 的设计系统。主色调 `#2A9D8F`，亮暗双主题通过 CSS 变量 + `[data-scheme="dark"]` 选择器切换；`<head>` 内联主题初始化脚本以避免暗色刷新闪白。样式与脚本源码是独立文件 `src/style.css` 与 `src/main.js`，`build.py` 原样复制到产物目录。
+
+资源加载与渲染策略：`<head>` 对 `https://cdn.victor42.work` 做 `preconnect` / `dns-prefetch`；首页首张相册封面与详情页 Hero 封面设置 `fetchpriority="high"` 且不懒加载，首屏前 4 张图关闭懒加载，其余图片统一使用 `loading="lazy" decoding="async"`；首页相册卡片使用 `content-visibility: auto` 跳过屏外渲染。
 
 ### 5.3 瀑布流布局
 
-PC 端使用 JS 实现真正的 Pinterest 式瀑布流（4 列，按最短列分配），移动端退化为单列自然流。图片加载期间网格 `height: 0; visibility: hidden`，加载完成后展开并显示布局。
+PC 端使用 JS 实现真正的 Pinterest 式瀑布流（桌面 4 列、平板 3 列，按最短列分配），移动端退化为单列自然流。HTML 为每张图输出真实 `width` / `height` 属性，浏览器在图片下载前即可确定精确纵横比，因此桌面端无需等待图片加载，脚本执行时即完成分列并立即显示（仅当存在缺尺寸图片时回退等待加载与转圈占位）；`resize` 仅在列数变化时触发重排。
 
-**测量约束（2026-10-28 塌列 bug 的教训，改这块前必读）**：`layoutMasonry` 量元素高度有两个陷阱——
-
-1. 元素脱离 DOM 后 `offsetHeight` 恒为 0。旧版重排时先删旧列再量高度，所有元素全部量出 0、全堆进第 0 列；触发源是布局完成后页面变高→滚动条出现→视口宽度微变→`resize` 事件→重排，故现象为"正常一闪而过→塌掉"。
-2. 未就绪的网格是 `height: 0` 的 flex 容器，列内元素会被 flex 压缩成 0 高，直接在列内量也全为 0。
-
-正解：在网格内挂一个 `position:absolute; visibility:hidden` 的定宽测量容器（宽度=真实列宽），元素在其中保持 DOM 连接且不受 flex 压缩，量完再分配进列。
+**测量约束**：`layoutMasonry` 在网格内挂一个 `position:absolute; visibility:hidden` 的定宽测量容器（宽度 = 真实列宽），通过 `DocumentFragment` 一次性批量插入全部 `.photo-item` 后再统一读取 `offsetHeight`（单次 Reflow），确保元素保持 DOM 连接且不受未就绪 flex 容器压缩，量完再按最短列分配进列。
 
 ### 5.4 Lightbox
 
-动态创建全屏遮罩 DOM，点击图片放大查看。支持键盘方向键、移动端 touch swipe 前后切换。由于瀑布流布局会重建 DOM，通过 MutationObserver 等待布局完成后再绑定点击事件。
+动态创建全屏遮罩 DOM，点击图片放大查看，支持键盘方向键与移动端 touch swipe 前后切换。在瀑布流分列前按原始时间顺序为每张 `.photo-item` 写入 `data-lb-index`，通过 `.photo-grid` 事件委托即时响应点击，桌面与移动端均无绑定延迟，并保持原始时间顺序翻页。
 
 ### 5.5 SEO
 

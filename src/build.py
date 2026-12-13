@@ -11,6 +11,7 @@ SRC_DIR = os.path.join(PROJECT_DIR, "src")
 DATA_DIR = os.path.join(SRC_DIR, "data")
 DIST_DIR = PROJECT_DIR  # Output to project root for GitHub Pages
 CONFIG_PATH = os.path.join(SRC_DIR, "config.json")
+CDN_ORIGIN = "https://cdn.victor42.work"
 
 
 def load_json(path):
@@ -40,6 +41,30 @@ def escape_html(text):
             .replace(">", "&gt;")
             .replace('"', "&quot;")
             .replace("'", "&#39;"))
+
+
+def img_tag(src, alt, width=None, height=None, lazy=True, high_priority=False):
+    attrs = [f'src="{src}"', f'alt="{alt}"']
+    if width and height:
+        attrs.append(f'width="{width}"')
+        attrs.append(f'height="{height}"')
+    if lazy:
+        attrs.append('loading="lazy"')
+    if high_priority:
+        attrs.append('fetchpriority="high"')
+    attrs.append('decoding="async"')
+    return f'<img {" ".join(attrs)}>'
+
+
+def head_perf_snippets():
+    return (
+        f'  <link rel="preconnect" href="{CDN_ORIGIN}" crossorigin>\n'
+        f'  <link rel="dns-prefetch" href="{CDN_ORIGIN}">\n'
+        '  <script>(function(){try{var s=localStorage.getItem("album-theme");'
+        'if(s){document.documentElement.dataset.scheme=s;}'
+        'else if(window.matchMedia("(prefers-color-scheme:dark)").matches)'
+        '{document.documentElement.dataset.scheme="dark";}}catch(e){}})();</script>'
+    )
 
 
 def ga_snippet(ga_id):
@@ -158,22 +183,29 @@ def generate_index_html(articles, config):
     cf_beacon = cf_beacon_snippet(cf_token)
 
     cards_html = ""
-    for article in articles:
+    for card_idx, article in enumerate(articles):
         title = escape_html(article["title"])
         date = format_date(article.get("date"))
         slug = article["slug"]
         images = article.get("images", [])
         cover = article.get("cover") or (images[0]["src"] if images else "")
         total = len(images)
+        is_first_card = card_idx == 0
+        cover_tag = img_tag(cover, title, lazy=not is_first_card, high_priority=is_first_card)
         preview_imgs = ""
-        for img in images[:preview_count]:
+        for img_idx, img in enumerate(images[:preview_count]):
             src = img["src"]
             alt = escape_html(img["alt"])
-            preview_imgs += f'          <div class="img-wrap"><img src="{src}" alt="{alt}" loading="lazy"></div>\n'
+            tag = img_tag(
+                src, alt,
+                width=img.get("width"), height=img.get("height"),
+                lazy=not (is_first_card and img_idx < 4),
+            )
+            preview_imgs += f'          <div class="img-wrap">{tag}</div>\n'
         cards_html += f"""    <article class="album-card">
       <a href="album/{slug}/" class="album-card-link">
         <div class="album-cover">
-          <div class="img-wrap"><img src="{cover}" alt="{title}" loading="lazy"></div>
+          <div class="img-wrap">{cover_tag}</div>
         </div>
         <div class="album-info">
           <h2 class="album-title">{title}</h2>
@@ -197,6 +229,7 @@ def generate_index_html(articles, config):
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
 {seo_head_index(config)}
+{head_perf_snippets()}
   <link rel="stylesheet" href="css/style.css">
 {ga_head}
 </head>
@@ -235,17 +268,23 @@ def generate_album_html(article, config):
     cf_beacon = cf_beacon_snippet(cf_token)
 
     images_html = ""
-    for img in images:
+    for img_idx, img in enumerate(images):
         src = img["src"]
         alt = escape_html(img["alt"])
         figcaption = f'<figcaption>{alt}</figcaption>' if alt else ''
+        tag = img_tag(
+            src, alt,
+            width=img.get("width"), height=img.get("height"),
+            lazy=img_idx >= 4,
+        )
         images_html += f"""      <figure class="photo-item">
-        <div class="img-wrap"><img src="{src}" alt="{alt}" loading="lazy"></div>
+        <div class="img-wrap">{tag}</div>
         {figcaption}
       </figure>
 """
 
     cover_img = article.get("cover", "") or (images[0]["src"] if images else "")
+    cover_tag = img_tag(cover_img, title, lazy=False, high_priority=True)
 
     html = f"""<!DOCTYPE html>
 <html lang="zh-CN" data-scheme="light">
@@ -253,6 +292,7 @@ def generate_album_html(article, config):
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
 {seo_head_album(article, config)}
+{head_perf_snippets()}
   <link rel="stylesheet" href="../../css/style.css">
 {ga_head}
 </head>
@@ -270,7 +310,7 @@ def generate_album_html(article, config):
     <article class="album-card album-card--hero">
       <div class="album-card-link album-card-link--hero">
         <div class="album-cover">
-          <div class="img-wrap"><img src="{cover_img}" alt="{title}" loading="lazy"></div>
+          <div class="img-wrap">{cover_tag}</div>
         </div>
         <div class="album-info">
           <h1 class="album-title">{title}</h1>

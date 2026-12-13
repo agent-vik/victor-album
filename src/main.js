@@ -2,7 +2,9 @@
 (function() {
   const toggle = document.getElementById("themeToggle");
   if (!toggle) return;
-  const saved = localStorage.getItem("album-theme");
+  function getSaved() { try { return localStorage.getItem("album-theme"); } catch (e) { return null; } }
+  function setSaved(v) { try { localStorage.setItem("album-theme", v); } catch (e) {} }
+  const saved = getSaved();
   if (saved) {
     document.documentElement.dataset.scheme = saved;
   } else if (window.matchMedia("(prefers-color-scheme: dark)").matches) {
@@ -12,10 +14,10 @@
     const current = document.documentElement.dataset.scheme;
     const next = current === "dark" ? "light" : "dark";
     document.documentElement.dataset.scheme = next;
-    localStorage.setItem("album-theme", next);
+    setSaved(next);
   });
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", function(e) {
-    if (!localStorage.getItem("album-theme")) {
+    if (!getSaved()) {
       document.documentElement.dataset.scheme = e.matches ? "dark" : "light";
     }
   });
@@ -28,15 +30,29 @@ document.querySelectorAll('.img-wrap img').forEach(function(img) {
     img.classList.add('is-loaded');
     wrap.classList.add('is-loaded');
   }
-  if (img.complete) { reveal(); }
+  if (img.complete && img.naturalWidth > 0) { reveal(); }
   else {
     img.addEventListener('load', reveal);
     img.addEventListener('error', reveal);
   }
 });
 
-// Pinterest-style masonry layout
+// Pinterest-style masonry layout & Lightbox
 (function() {
+  var grids = document.querySelectorAll(".photo-grid");
+  if (!grids.length) return;
+
+  // Tag items in chronological order before masonry redistributes them across columns
+  var allItems = [];
+  document.querySelectorAll(".photo-item").forEach(function(fig, i) {
+    var img = fig.querySelector("img");
+    var cap = fig.querySelector("figcaption");
+    if (img) {
+      fig.dataset.lbIndex = String(allItems.length);
+      allItems.push({ src: img.src, alt: img.alt, caption: cap ? cap.textContent : "" });
+    }
+  });
+
   function getNumCols() {
     var w = window.innerWidth;
     if (w <= 768) return 1;
@@ -47,32 +63,36 @@ document.querySelectorAll('.img-wrap img').forEach(function(img) {
   function layoutMasonry(grid) {
     var items = Array.from(grid.querySelectorAll(".photo-item"));
     if (!items.length) return;
+    // Restore original chronological order before re-distributing on resize
+    items.sort(function(a, b) {
+      return Number(a.dataset.lbIndex || 0) - Number(b.dataset.lbIndex || 0);
+    });
     grid.querySelectorAll(".photo-col").forEach(function(c) { c.remove(); });
     var numCols = getNumCols();
     var gapSize = 12;
     var colW = (grid.clientWidth - gapSize * (numCols - 1)) / numCols;
 
-    // Measure heights off-flow at exact column width. Items must stay in the
-    // DOM while measured (detached elements report offsetHeight 0, which
-    // would collapse everything into col 0), and must NOT sit inside the
-    // pre-ready grid (height 0 + flex would shrink them to 0 as well).
+    // Batch-append into an off-flow fixed-width measurer (1 write), then read all
+    // offsetHeights in a single pass (1 reflow instead of N). Items stay connected
+    // to the DOM and outside the pre-ready flex container so heights are exact.
     var measurer = document.createElement("div");
     measurer.style.cssText = "position:absolute;visibility:hidden;top:0;left:0;width:" + colW + "px;";
+    var measureFrag = document.createDocumentFragment();
+    items.forEach(function(item) { measureFrag.appendChild(item); });
+    measurer.appendChild(measureFrag);
     grid.appendChild(measurer);
-    var heights = items.map(function(item) {
-      measurer.appendChild(item);
-      return item.offsetHeight;
-    });
+    var heights = items.map(function(item) { return item.offsetHeight; });
     measurer.remove();
 
     var cols = [];
     var colHeights = [];
+    var colFrag = document.createDocumentFragment();
     for (var c = 0; c < numCols; c++) {
       var col = document.createElement("div");
       col.className = "photo-col";
       cols.push(col);
       colHeights.push(0);
-      grid.appendChild(col);
+      colFrag.appendChild(col);
     }
     items.forEach(function(item, i) {
       var shortest = 0;
@@ -83,58 +103,10 @@ document.querySelectorAll('.img-wrap img').forEach(function(img) {
       cols[shortest].appendChild(item);
       colHeights[shortest] += heights[i] + (colHeights[shortest] > 0 ? gapSize : 0);
     });
+    grid.appendChild(colFrag);
   }
 
-  var grids = document.querySelectorAll(".photo-grid");
-  if (!grids.length) return;
-  var isMobile = window.innerWidth <= 768;
-  if (isMobile) {
-    grids.forEach(function(g) { g.classList.add("is-ready"); });
-    return;
-  }
-
-  grids.forEach(function(grid) {
-    var spinner = document.createElement("div");
-    spinner.className = "photo-grid-loader";
-    spinner.innerHTML = '<svg viewBox="0 0 24 24" width="32" height="32"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2" fill="none" stroke-dasharray="31.4 31.4" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.8s" repeatCount="indefinite"/></circle></svg>';
-    grid.parentNode.insertBefore(spinner, grid);
-  });
-
-  var images = document.querySelectorAll(".photo-item img");
-  var loaded = 0;
-  var total = images.length;
-  var onReadyCalled = false;
-  function onReady() {
-    if (onReadyCalled) return;
-    onReadyCalled = true;
-    grids.forEach(layoutMasonry);
-    grids.forEach(function(g) { g.classList.add("is-ready"); });
-    document.querySelectorAll(".photo-grid-loader").forEach(function(s) { s.remove(); });
-  }
-  if (total === 0) { onReady(); return; }
-  images.forEach(function(img) {
-    if (img.complete) { loaded++; if (loaded === total) onReady(); }
-    else {
-      img.addEventListener("load", function() { loaded++; if (loaded === total) onReady(); });
-      img.addEventListener("error", function() { loaded++; if (loaded === total) onReady(); });
-    }
-  });
-  setTimeout(onReady, 3000);
-
-  var resizeTimer;
-  window.addEventListener("resize", function() {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(function() {
-      if (window.innerWidth <= 768) return;
-      grids.forEach(function(g) {
-        if (g.classList.contains("is-ready")) layoutMasonry(g);
-      });
-    }, 200);
-  });
-})();
-
-// Lightbox
-(function() {
+  // Lightbox (event delegation — works immediately on desktop & mobile)
   var lb = document.createElement("div");
   lb.className = "lightbox";
   lb.innerHTML = '<button class="lightbox-close">\u00d7</button>' +
@@ -149,23 +121,7 @@ document.querySelectorAll('.img-wrap img').forEach(function(img) {
   var lbClose = lb.querySelector(".lightbox-close");
   var lbPrev = lb.querySelector(".lightbox-prev");
   var lbNext = lb.querySelector(".lightbox-next");
-  var allItems = [];
   var currentIndex = 0;
-  var collected = false;
-
-  function collectItems() {
-    if (collected) return;
-    collected = true;
-    allItems = [];
-    document.querySelectorAll(".photo-item").forEach(function(fig, i) {
-      var img = fig.querySelector("img");
-      var cap = fig.querySelector("figcaption");
-      if (img) {
-        allItems.push({ src: img.src, alt: img.alt, caption: cap ? cap.textContent : "" });
-        fig.addEventListener("click", function() { open(i); });
-      }
-    });
-  }
 
   function open(index) {
     currentIndex = index;
@@ -196,6 +152,14 @@ document.querySelectorAll('.img-wrap img').forEach(function(img) {
     show(currentIndex);
   }
 
+  grids.forEach(function(grid) {
+    grid.addEventListener("click", function(e) {
+      var fig = e.target.closest(".photo-item");
+      if (!fig || fig.dataset.lbIndex === undefined) return;
+      open(Number(fig.dataset.lbIndex));
+    });
+  });
+
   lbClose.addEventListener("click", function(e) { e.stopPropagation(); close(); });
   lbPrev.addEventListener("click", function(e) { e.stopPropagation(); prev(); });
   lbNext.addEventListener("click", function(e) { e.stopPropagation(); next(); });
@@ -215,12 +179,61 @@ document.querySelectorAll('.img-wrap img').forEach(function(img) {
     else if (dx < -50) next();
   }, { passive: true });
 
-  var observer = new MutationObserver(function() {
-    if (document.querySelector(".photo-col")) {
-      observer.disconnect();
-      collectItems();
-    }
+  // Masonry bootstrap
+  var isMobile = window.innerWidth <= 768;
+  if (isMobile) {
+    grids.forEach(function(g) { g.classList.add("is-ready"); });
+    return;
+  }
+
+  var onReadyCalled = false;
+  function onReady() {
+    if (onReadyCalled) return;
+    onReadyCalled = true;
+    grids.forEach(layoutMasonry);
+    grids.forEach(function(g) { g.classList.add("is-ready"); });
+    document.querySelectorAll(".photo-grid-loader").forEach(function(s) { s.remove(); });
+  }
+
+  // Only wait for images lacking explicit width/height attributes; when all images
+  // carry intrinsic dimensions, masonry computes exact heights immediately.
+  var unsized = Array.from(document.querySelectorAll(".photo-item img")).filter(function(img) {
+    return !(img.hasAttribute("width") && img.hasAttribute("height"));
   });
-  observer.observe(document.body, { childList: true, subtree: true });
-  setTimeout(collectItems, 3500);
+
+  if (unsized.length === 0) {
+    onReady();
+  } else {
+    grids.forEach(function(grid) {
+      var spinner = document.createElement("div");
+      spinner.className = "photo-grid-loader";
+      spinner.innerHTML = '<svg viewBox="0 0 24 24" width="32" height="32"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2" fill="none" stroke-dasharray="31.4 31.4" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.8s" repeatCount="indefinite"/></circle></svg>';
+      grid.parentNode.insertBefore(spinner, grid);
+    });
+    var loaded = 0;
+    var total = unsized.length;
+    unsized.forEach(function(img) {
+      if (img.complete) { loaded++; if (loaded === total) onReady(); }
+      else {
+        img.addEventListener("load", function() { loaded++; if (loaded === total) onReady(); });
+        img.addEventListener("error", function() { loaded++; if (loaded === total) onReady(); });
+      }
+    });
+    setTimeout(onReady, 3000);
+  }
+
+  var lastCols = getNumCols();
+  var resizeTimer;
+  window.addEventListener("resize", function() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function() {
+      if (window.innerWidth <= 768) return;
+      var nextCols = getNumCols();
+      if (nextCols === lastCols) return;
+      lastCols = nextCols;
+      grids.forEach(function(g) {
+        if (g.classList.contains("is-ready")) layoutMasonry(g);
+      });
+    }, 200);
+  });
 })();
