@@ -49,7 +49,7 @@ document.querySelectorAll('.img-wrap img').forEach(function(img) {
     var cap = fig.querySelector("figcaption");
     if (img) {
       fig.dataset.lbIndex = String(allItems.length);
-      allItems.push({ src: img.src, alt: img.alt, caption: cap ? cap.textContent : "" });
+      allItems.push({ src: fig.dataset.full || img.src, alt: img.alt, caption: cap ? cap.textContent : "" });
     }
   });
 
@@ -129,6 +129,14 @@ document.querySelectorAll('.img-wrap img').forEach(function(img) {
     lb.classList.add("is-open");
     document.body.style.overflow = "hidden";
   }
+  var preloaded = new Set();
+  function preloadFull(index) {
+    var item = allItems[index];
+    if (!item || !item.src || preloaded.has(item.src)) return;
+    preloaded.add(item.src);
+    var im = new Image();
+    im.src = item.src;
+  }
   function show(index) {
     var item = allItems[index];
     if (!item) return;
@@ -137,6 +145,10 @@ document.querySelectorAll('.img-wrap img').forEach(function(img) {
     lbCaption.textContent = item.caption;
     lbPrev.style.display = allItems.length > 1 ? "" : "none";
     lbNext.style.display = allItems.length > 1 ? "" : "none";
+    if (allItems.length > 1) {
+      preloadFull((index + 1) % allItems.length);
+      preloadFull((index - 1 + allItems.length) % allItems.length);
+    }
   }
   function close() {
     lb.classList.remove("is-open");

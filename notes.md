@@ -98,7 +98,7 @@ urllib 请求博客 IPFS 站点，BeautifulSoup 解析 Hugo Stack 主题的 HTML
 
 对齐博客 Stack Theme 的设计系统。主色调 `#2A9D8F`，亮暗双主题通过 CSS 变量 + `[data-scheme="dark"]` 选择器切换；`<head>` 内联主题初始化脚本以避免暗色刷新闪白。样式与脚本源码是独立文件 `src/style.css` 与 `src/main.js`，`build.py` 原样复制到产物目录。
 
-资源加载与渲染策略：`<head>` 对 `https://cdn.victor42.work` 做 `preconnect` / `dns-prefetch`；首页首张相册封面与详情页 Hero 封面设置 `fetchpriority="high"` 且不懒加载，首屏前 4 张图关闭懒加载，其余图片统一使用 `loading="lazy" decoding="async"`；首页相册卡片使用 `content-visibility: auto` 跳过屏外渲染。
+资源加载与渲染策略：`<head>` 对 `https://cdn.victor42.work` 做 `preconnect` / `dns-prefetch`；首页封面、预览网格、详情页 Hero 封面与瀑布流列表统一通过 Cloudflare Image Transformations 加载 640px 缩略图（`/cdn-cgi/image/width=640,quality=82,format=auto,onerror=redirect/...`，`.gif` 动图保留原 URL，`og:image` 保留原图 URL）；首页首张相册封面与详情页 Hero 封面设置 `fetchpriority="high"` 且不懒加载，首屏前 4 张图关闭懒加载，其余图片统一使用 `loading="lazy" decoding="async"`；首页相册卡片使用 `content-visibility: auto` 跳过屏外渲染。
 
 ### 5.3 瀑布流布局
 
@@ -108,7 +108,7 @@ PC 端使用 JS 实现真正的 Pinterest 式瀑布流（桌面 4 列、平板 3
 
 ### 5.4 Lightbox
 
-动态创建全屏遮罩 DOM，点击图片放大查看，支持键盘方向键与移动端 touch swipe 前后切换。在瀑布流分列前按原始时间顺序为每张 `.photo-item` 写入 `data-lb-index`，通过 `.photo-grid` 事件委托即时响应点击，桌面与移动端均无绑定延迟，并保持原始时间顺序翻页。
+动态创建全屏遮罩 DOM，点击图片放大查看，支持键盘方向键与移动端 touch swipe 前后切换。在瀑布流分列前按原始时间顺序为每张 `.photo-item` 写入 `data-lb-index` 与原图 `data-full`，通过 `.photo-grid` 事件委托即时响应点击（桌面与移动端均无绑定延迟），弹窗加载原图并在切换时预加载相邻前后两张原图。
 
 ### 5.5 SEO
 

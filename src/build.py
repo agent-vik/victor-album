@@ -12,6 +12,7 @@ DATA_DIR = os.path.join(SRC_DIR, "data")
 DIST_DIR = PROJECT_DIR  # Output to project root for GitHub Pages
 CONFIG_PATH = os.path.join(SRC_DIR, "config.json")
 CDN_ORIGIN = "https://cdn.victor42.work"
+THUMB_PARAMS = "width=640,quality=82,format=auto,onerror=redirect"
 
 
 def load_json(path):
@@ -41,6 +42,15 @@ def escape_html(text):
             .replace(">", "&gt;")
             .replace('"', "&quot;")
             .replace("'", "&#39;"))
+
+
+def thumb_url(src):
+    if not src or not src.startswith(CDN_ORIGIN + "/"):
+        return src
+    if src.lower().split("?")[0].endswith(".gif"):
+        return src
+    path = src[len(CDN_ORIGIN) + 1:]
+    return f"{CDN_ORIGIN}/cdn-cgi/image/{THUMB_PARAMS}/{path}"
 
 
 def img_tag(src, alt, width=None, height=None, lazy=True, high_priority=False):
@@ -191,13 +201,13 @@ def generate_index_html(articles, config):
         cover = article.get("cover") or (images[0]["src"] if images else "")
         total = len(images)
         is_first_card = card_idx == 0
-        cover_tag = img_tag(cover, title, lazy=not is_first_card, high_priority=is_first_card)
+        cover_tag = img_tag(thumb_url(cover), title, lazy=not is_first_card, high_priority=is_first_card)
         preview_imgs = ""
         for img_idx, img in enumerate(images[:preview_count]):
             src = img["src"]
             alt = escape_html(img["alt"])
             tag = img_tag(
-                src, alt,
+                thumb_url(src), alt,
                 width=img.get("width"), height=img.get("height"),
                 lazy=not (is_first_card and img_idx < 4),
             )
@@ -273,18 +283,18 @@ def generate_album_html(article, config):
         alt = escape_html(img["alt"])
         figcaption = f'<figcaption>{alt}</figcaption>' if alt else ''
         tag = img_tag(
-            src, alt,
+            thumb_url(src), alt,
             width=img.get("width"), height=img.get("height"),
             lazy=img_idx >= 4,
         )
-        images_html += f"""      <figure class="photo-item">
+        images_html += f"""      <figure class="photo-item" data-full="{src}">
         <div class="img-wrap">{tag}</div>
         {figcaption}
       </figure>
 """
 
     cover_img = article.get("cover", "") or (images[0]["src"] if images else "")
-    cover_tag = img_tag(cover_img, title, lazy=False, high_priority=True)
+    cover_tag = img_tag(thumb_url(cover_img), title, lazy=False, high_priority=True)
 
     html = f"""<!DOCTYPE html>
 <html lang="zh-CN" data-scheme="light">
