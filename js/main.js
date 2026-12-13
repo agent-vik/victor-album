@@ -49,7 +49,7 @@ document.querySelectorAll('.img-wrap img').forEach(function(img) {
     var cap = fig.querySelector("figcaption");
     if (img) {
       fig.dataset.lbIndex = String(allItems.length);
-      allItems.push({ src: fig.dataset.full || img.src, alt: img.alt, caption: cap ? cap.textContent : "" });
+      allItems.push({ thumb: img.src, src: fig.dataset.full || img.src, alt: img.alt, caption: cap ? cap.textContent : "" });
     }
   });
 
@@ -130,27 +130,49 @@ document.querySelectorAll('.img-wrap img').forEach(function(img) {
     document.body.style.overflow = "hidden";
   }
   var preloaded = new Set();
+  var loadedFull = new Set();
+  var showToken = 0;
+
   function preloadFull(index) {
     var item = allItems[index];
     if (!item || !item.src || preloaded.has(item.src)) return;
     preloaded.add(item.src);
     var im = new Image();
+    im.onload = function() { loadedFull.add(item.src); };
     im.src = item.src;
   }
   function show(index) {
     var item = allItems[index];
     if (!item) return;
-    lbImg.src = item.src;
+    var token = ++showToken;
     lbImg.alt = item.alt;
     lbCaption.textContent = item.caption;
     lbPrev.style.display = allItems.length > 1 ? "" : "none";
     lbNext.style.display = allItems.length > 1 ? "" : "none";
+
+    if (item.src === item.thumb || loadedFull.has(item.src)) {
+      lbImg.src = item.src;
+    } else {
+      // Show cached thumbnail immediately (zero black screen), then swap to full-res
+      lbImg.src = item.thumb;
+      preloaded.add(item.src);
+      var hi = new Image();
+      hi.onload = function() {
+        loadedFull.add(item.src);
+        if (showToken === token && lb.classList.contains("is-open")) {
+          lbImg.src = item.src;
+        }
+      };
+      hi.src = item.src;
+    }
+
     if (allItems.length > 1) {
       preloadFull((index + 1) % allItems.length);
       preloadFull((index - 1 + allItems.length) % allItems.length);
     }
   }
   function close() {
+    showToken++;
     lb.classList.remove("is-open");
     lbImg.src = "";
     document.body.style.overflow = "";
@@ -165,6 +187,12 @@ document.querySelectorAll('.img-wrap img').forEach(function(img) {
   }
 
   grids.forEach(function(grid) {
+    grid.addEventListener("pointerover", function(e) {
+      if (e.pointerType === "touch") return;
+      var fig = e.target.closest(".photo-item");
+      if (!fig || fig.dataset.lbIndex === undefined) return;
+      preloadFull(Number(fig.dataset.lbIndex));
+    });
     grid.addEventListener("click", function(e) {
       var fig = e.target.closest(".photo-item");
       if (!fig || fig.dataset.lbIndex === undefined) return;
