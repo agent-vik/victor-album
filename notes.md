@@ -57,8 +57,10 @@ victor-album/
 │   └── ...
 ├── src/
 │   ├── config.json                # 站点配置（站点名称、描述、meta 描述、站点 URL、博客地址、预览数量、GA ID、CF beacon token）
+│   ├── style.css                  # 样式源码（构建时复制到 css/style.css）
+│   ├── main.js                    # 脚本源码（构建时复制到 js/main.js）
 │   ├── fetch_data.py              # 从博客抓取图片数据
-│   ├── build.py                   # 核心构建脚本（CSS + HTML + JS 模板 + SEO head + sitemap）
+│   ├── build.py                   # 核心构建脚本（HTML 模板 + SEO head + sitemap，复制样式与脚本）
 │   └── data/
 │       └── articles.json          # 抓取到的图片数据（封面 + 正文图片 + alt 文本）
 ├── sitemap.xml                    # 站点地图（由 build.py 生成）
@@ -71,7 +73,7 @@ victor-album/
 
 **配置**: `src/config.json`（站点名称、描述、meta 描述、站点 URL、博客地址、预览数量、Google Analytics ID、Cloudflare beacon token）
 
-**构建**: `src/fetch_data.py` 解析博客 HTML 提取图片；`src/build.py` 包含 CSS/HTML/JS 模板，生成全部页面
+**构建**: `src/fetch_data.py` 解析博客 HTML 提取图片；`src/build.py` 渲染全部 HTML 与 sitemap，并原样复制 `src/style.css` 与 `src/main.js`
 
 **产物**: `index.html`（首页）、`album/{slug}/index.html`（详情页）、`css/style.css`、`js/main.js`、`sitemap.xml`
 

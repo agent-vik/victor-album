@@ -33,16 +33,6 @@ def format_date(date_str):
         return date_str[:10]
 
 
-def format_date_short(date_str):
-    if not date_str:
-        return ""
-    try:
-        dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
-        return dt.strftime("%Y-%m-%d")
-    except Exception:
-        return date_str[:10]
-
-
 def escape_html(text):
     return (str(text)
             .replace("&", "&amp;")
@@ -235,12 +225,10 @@ def generate_index_html(articles, config):
 
 def generate_album_html(article, config):
     title = escape_html(article["title"])
-    slug = article["slug"]
     date = format_date(article.get("date"))
     blog_url = article.get("url", "")
     images = article.get("images", [])
     total = len(images)
-    site_name = config.get("site_name", "Victor42's Album")
     ga_id = config.get("ga_id", "")
     cf_token = config.get("cf_beacon_token", "")
     ga_head = ga_snippet(ga_id)
