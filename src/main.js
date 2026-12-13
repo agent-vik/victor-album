@@ -23,17 +23,32 @@
   });
 })();
 
-// Image load shimmer fade-in
+// Image load shimmer fade-in (decode + double-rAF guarantees smooth transition)
 document.querySelectorAll('.img-wrap img').forEach(function(img) {
   var wrap = img.parentElement;
+  var done = false;
   function reveal() {
-    img.classList.add('is-loaded');
-    wrap.classList.add('is-loaded');
+    if (done) return;
+    done = true;
+    requestAnimationFrame(function() {
+      requestAnimationFrame(function() {
+        img.classList.add('is-loaded');
+        wrap.classList.add('is-loaded');
+      });
+    });
   }
-  if (img.complete && img.naturalWidth > 0) { reveal(); }
-  else {
-    img.addEventListener('load', reveal);
-    img.addEventListener('error', reveal);
+  function onLoad() {
+    if (typeof img.decode === 'function') {
+      img.decode().then(reveal, reveal);
+    } else {
+      reveal();
+    }
+  }
+  if (img.complete && img.naturalWidth > 0) {
+    onLoad();
+  } else {
+    img.addEventListener('load', onLoad, { once: true });
+    img.addEventListener('error', reveal, { once: true });
   }
 });
 
